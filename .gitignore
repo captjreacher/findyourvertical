@@ -14,3 +14,4 @@ test-results/
 # Playwright HTML report generated under artifacts/ (kept; evidence preserved).
 .env.production
 supabase/.branches/
+supabase/.temp/

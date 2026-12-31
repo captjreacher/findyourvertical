@@ -13,8 +13,8 @@
 // Agency/creator-scoped calls forward the caller's Supabase JWT so the RPC's own
 // is_agency()/current_creator_profile_id() gating applies. The public acceptance
 // flow uses the service role: it validates the single-use token, provisions (or
-// resolves) the Supabase auth user for the invited email, associates it with the
-// FYV creator identity, and returns a magic link that signs the creator in.
+// resolves) the Supabase auth user for the invited email, and associates it with
+// the FYV creator identity. The creator then signs in with the email flow.
 //
 // Service-role + anon keys live only as Worker secrets — never in the browser.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -114,27 +114,22 @@ async function ensureAuthUser(env: RelEnv, email: string, deps: RelDeps): Promis
     const id = u?.id ?? u?.user?.id;
     if (typeof id === 'string' && id) return id;
   }
-  // Already exists (409/422) or id not returned → resolve by scanning the admin list.
-  const list = await deps.fetch(`${env.SUPABASE_URL}/auth/v1/admin/users?page=1&per_page=200`, {
-    headers: serviceHeaders(env),
-  });
-  if (!list.ok) return null;
-  const body: any = await list.json().catch(() => ({}));
-  const users: any[] = Array.isArray(body) ? body : (body?.users ?? []);
-  const match = users.find(u => typeof u?.email === 'string' && u.email.toLowerCase() === email.toLowerCase());
-  return match?.id ?? null;
-}
-
-/** Generate a magic link that signs the creator in and lands on `next`. */
-async function generateMagicLink(env: RelEnv, email: string, redirectTo: string, deps: RelDeps): Promise<string | null> {
-  const res = await deps.fetch(`${env.SUPABASE_URL}/auth/v1/admin/generate_link`, {
-    method: 'POST',
-    headers: serviceHeaders(env),
-    body: JSON.stringify({ type: 'magiclink', email, options: { redirect_to: redirectTo } }),
-  });
-  if (!res.ok) return null;
-  const body: any = await res.json().catch(() => ({}));
-  return body?.action_link ?? body?.properties?.action_link ?? null;
+  // Already exists (409/422) or id not returned. Page through the admin list
+  // until the invited email is found. The first page is not enough once the
+  // shared project has more than 200 auth users.
+  const target = email.toLowerCase();
+  for (let page = 1; page <= 50; page++) {
+    const list = await deps.fetch(`${env.SUPABASE_URL}/auth/v1/admin/users?page=${page}&per_page=200`, {
+      headers: serviceHeaders(env),
+    });
+    if (!list.ok) return null;
+    const body: any = await list.json().catch(() => ({}));
+    const users: any[] = Array.isArray(body) ? body : (body?.users ?? []);
+    const match = users.find(u => typeof u?.email === 'string' && u.email.toLowerCase() === target);
+    if (typeof match?.id === 'string' && match.id) return match.id;
+    if (users.length < 200) return null;
+  }
+  return null;
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
@@ -236,15 +231,13 @@ export async function handleAcceptInvite(
     return json({ ok: false, code }, status);
   }
 
-  // 4. Issue a magic link that signs the creator in and lands on /my.
-  const redirectTo = `${appBase(env, request)}/auth/callback?next=/my`;
-  const magicLink = await generateMagicLink(env, email, redirectTo, deps).catch(() => null);
-
+  // Do not return a magic link to the invite-token holder. The token proves
+  // possession of the invite URL, not control of the invited inbox. The creator
+  // signs in afterwards with the existing email flow.
   return json({
     ok: true,
     relationshipState: ad.relationship_state ?? 'accepted',
     email,
-    magicLink,       // null if link generation failed — client falls back to OTP sign-in
     next: '/my',
   }, 200);
 }

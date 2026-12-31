@@ -83,7 +83,7 @@ export async function publishCreatorIntelligencePackage(input: PublishInput): Pr
     };
 
     if (result.resolved === false) {
-      // Diagnostic already recorded by the RPC (handoff_unresolved event).
+      // Expected when this FYV profile has no matching FMF of_creators row.
       return { status: 'unresolved', reason: result.reason };
     }
 

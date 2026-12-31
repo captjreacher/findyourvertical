@@ -12,8 +12,8 @@ import { INVITATION_MESSAGES, type InvitationCode } from '@/lib/creator-relation
  * The single-use raw token arrives in the URL. We validate it (no consume) to
  * show the invited email, then on accept the Worker provisions the creator's
  * Supabase account, associates it with the FYV creator identity, advances the
- * relationship invited → accepted, and returns a magic link that signs the
- * creator in and lands them on /my. No BetterFans username is ever involved.
+ * relationship invited → accepted. The creator then signs in with email.
+ * No BetterFans username is ever involved.
  */
 type Phase = 'validating' | 'ready' | 'invalid' | 'accepting' | 'redirecting' | 'manual' | 'error';
 
@@ -61,13 +61,9 @@ export function AcceptInvite() {
     setMessage('');
     try {
       const result = await acceptCreatorAccessInvite(token);
-      if (result.ok && result.magicLink) {
-        setPhase('redirecting');
-        window.location.href = result.magicLink;
-        return;
-      }
       if (result.ok) {
-        // Account is ready but no magic link was returned — sign in by email.
+        // Account is ready. Sign-in stays on the email flow so holding the
+        // invite URL is not enough to receive a session.
         setEmail(result.email ?? email);
         setPhase('manual');
         return;
