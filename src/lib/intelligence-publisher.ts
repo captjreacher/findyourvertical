@@ -11,7 +11,7 @@
 // status and logs a diagnostic; nothing throws. FMF consumption (resolving via
 // external_identity, advancing onboarding lifecycle) is a separate downstream task.
 // ============================================================================
-import { publicSupabase } from './supabase';
+import { supabase } from './supabase';
 import { buildIntelligencePackageContent, CREATOR_INTELLIGENCE_VERSION } from './intelligence-snapshot';
 import type { ReportData } from '@/types/creator';
 
@@ -45,7 +45,7 @@ export async function publishCreatorIntelligencePackage(input: PublishInput): Pr
 
     let report: ReportData | null = input.reportData ?? null;
     if (!report && input.reportId) {
-      const { data } = await (publicSupabase as any)
+      const { data } = await (supabase as any)
         .from('creator_reports')
         .select('report_json')
         .eq('id', input.reportId)
@@ -60,7 +60,7 @@ export async function publishCreatorIntelligencePackage(input: PublishInput): Pr
     const referenceDate = input.referenceDate ?? new Date().toISOString().slice(0, 10);
     const intelligenceVersion = input.intelligenceVersion ?? CREATOR_INTELLIGENCE_VERSION;
 
-    const { data, error } = await (publicSupabase as any).rpc('fyv_publish_intelligence_snapshot', {
+    const { data, error } = await (supabase as any).rpc('fyv_publish_intelligence_snapshot', {
       p_creator_profile_id: input.creatorProfileId,
       p_content: content,
       p_reference_date: referenceDate,

@@ -32,6 +32,7 @@ import {
 import { generatePortfolio, ProviderError, resolveProviderMethod, type ProviderDeps } from './provider.ts';
 import { routeCreatorRelationship } from './creator-relationship.ts';
 import { handlePlanGuide } from './plan-guide.ts';
+import { routePublicAssessment } from './public-assessment.ts';
 
 export interface Env {
   PLAN_AI_ENABLED?: string;
@@ -365,6 +366,10 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/api/plans/guide') return handlePlanGuide(request, env);
     if (url.pathname === GENERATE_PATH) return handleGenerate(request, env);
+    if (url.pathname.startsWith('/api/public/')) {
+      const handled = await routePublicAssessment(request, env);
+      if (handled) return handled;
+    }
     // FYV Creator Relationship & Access Layer (invite / accept / activate).
     if (url.pathname.startsWith('/api/creators/')) {
       const handled = await routeCreatorRelationship(request, env);

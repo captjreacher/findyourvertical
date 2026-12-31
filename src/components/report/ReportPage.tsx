@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { PlanJourneyCta } from '../creator/PlanJourneyCta';
-import { getReportBySlug, trackCreatorEvent } from '@/lib/creators-api';
+import { getReportBySlug, trackPublicReportEvent } from '@/lib/creators-api';
 import { projectSelfServiceReport } from '@/lib/self-service-report';
 import type { CreatorReport, ReportData } from '@/types/creator';
 
@@ -194,8 +194,8 @@ export function ReportPage() {
           const seenKey = `reportSeen:${slug}`;
           const isReturnVisit = window.localStorage.getItem(seenKey) === 'true';
           window.localStorage.setItem(seenKey, 'true');
-          void trackCreatorEvent({
-            profileId: r.creator_profile_id,
+          void trackPublicReportEvent({
+            reportSlug: r.report_slug,
             eventType: isReturnVisit ? 'report.return_visit' : 'report_viewed',
             details: {
               report_slug: r.report_slug,
@@ -246,8 +246,8 @@ export function ReportPage() {
     link.remove();
     URL.revokeObjectURL(url);
 
-    await trackCreatorEvent({
-      profileId: report.creator_profile_id,
+    await trackPublicReportEvent({
+      reportSlug: report.report_slug,
       eventType: 'report.pdf_downloaded',
       details: { report_slug: report.report_slug, downloaded_at: new Date().toISOString(), format: 'pdf' },
     });
@@ -271,8 +271,8 @@ export function ReportPage() {
 
       if (navigator.share) {
         await navigator.share(shareData);
-        await trackCreatorEvent({
-          profileId: report.creator_profile_id,
+        await trackPublicReportEvent({
+          reportSlug: report.report_slug,
           eventType: 'report.shared',
           details: { report_slug: report.report_slug, shared_at: new Date().toISOString(), method: 'native_share' },
         });
@@ -280,8 +280,8 @@ export function ReportPage() {
       }
 
       await navigator.clipboard.writeText(window.location.href);
-      await trackCreatorEvent({
-        profileId: report.creator_profile_id,
+      await trackPublicReportEvent({
+        reportSlug: report.report_slug,
         eventType: 'report.shared',
         details: { report_slug: report.report_slug, shared_at: new Date().toISOString(), method: 'clipboard' },
       });

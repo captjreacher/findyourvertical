@@ -252,6 +252,8 @@ export interface CreatorAssessmentInviteLink {
   is_active: boolean;
   created_at: string;
   expires_at: string | null;
+  /** Present on public invite lookups. The email itself is not returned. */
+  email_required?: boolean;
 }
 
 export type CreatorInviteRequestStatus = 'New' | 'Reviewed' | 'Approved' | 'Declined';
