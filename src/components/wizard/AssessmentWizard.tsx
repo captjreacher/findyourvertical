@@ -7,6 +7,7 @@ import {
   getDefaultAssessmentTemplate,
   setAssessmentInviteStatus,
   submitAssessment,
+  verifyPublicInviteEmail,
 } from '@/lib/creators-api';
 import type {
   AssessmentQuestionOption,
@@ -730,18 +731,19 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
       return;
     }
 
-    const invitedEmail = inviteLink.creator_email ? normalizeEmailInput(inviteLink.creator_email) : '';
-    if (invitedEmail && enteredEmail !== invitedEmail) {
-      setVerificationError(EMAIL_MISMATCH_MESSAGE);
-      setVerificationStatus('');
-      return;
-    }
-
-    setVerificationError('');
-    setVerificationStatus('Invite verified. Loading assessment...');
-    setVerifiedEmail(enteredEmail);
-    setData(current => ({ ...current, email: enteredEmail }));
-    void setAssessmentInviteStatus(inviteLink.invite_code, 'Email Verified').catch(() => undefined);
+    void verifyPublicInviteEmail(inviteLink.invite_code, enteredEmail)
+      .then(() => {
+        setVerificationError('');
+        setVerificationStatus('Invite verified. Loading assessment...');
+        setVerifiedEmail(enteredEmail);
+        setData(current => ({ ...current, email: enteredEmail }));
+        void setAssessmentInviteStatus(inviteLink.invite_code, 'Email Verified').catch(() => undefined);
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : '';
+        setVerificationError(message.includes('match') ? EMAIL_MISMATCH_MESSAGE : (message || INVALID_INVITE_MESSAGE));
+        setVerificationStatus('');
+      });
   };
 
   const sections = useMemo(() => {

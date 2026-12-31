@@ -3,7 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ReportPage } from './ReportPage';
 import * as api from '@/lib/creators-api';
-vi.mock('@/lib/creators-api', () => ({ getReportBySlug: vi.fn(), trackCreatorEvent: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/lib/creators-api', () => ({ getReportBySlug: vi.fn(), trackPublicReportEvent: vi.fn().mockResolvedValue(undefined) }));
 const fixture = {
   id: 'report', creator_profile_id: 'owner', report_slug: 'original',
   report_json: {

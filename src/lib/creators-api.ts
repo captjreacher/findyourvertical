@@ -1,5 +1,4 @@
 import { supabase, publicSupabase } from './supabase';
-import { publishCreatorIntelligencePackage } from './intelligence-publisher';
 import type {
   PublicAssessmentInviteInput,
   PublicAssessmentInviteResult,
@@ -31,7 +30,6 @@ import type {
   CreatorInviteRequestStatus,
   CreatorQuestion,
   AssessmentQuestionType,
-  ReportData,
   ReportTier,
   ArchetypeVariation,
   ArchetypeRank,
@@ -40,19 +38,7 @@ import type {
   CreatorPersona,
   CreatorPersonaGeneration,
 } from '@/types/creator';
-import { scoreAssessment, generateReportSlug } from './scoring';
-import { createCreatorIntelligenceResult } from './creator-intelligence';
-import { normalizeAssessmentEvidence, ANSWER_INTERPRETATION_VERSION } from './assessment-evidence';
-import { deriveReportEvidence } from './report-evidence-template';
-import {
-  buildCreatorReportGenerationContext,
-} from './report-generation';
 import type { CreatorOnboardingCase, RedemptionResult } from './onboarding';
-import {
-  buildCreatorAssessmentCompletedPayload,
-  determineCreatorCompletionNextAction,
-  determineCreatorPublicNextAction,
-} from './fyv-completion';
 
 // ── Assessment Submission (public) ──
 
@@ -74,35 +60,6 @@ type AssessmentInviteCreatorInput = {
   creatorEmail?: string | null;
   onlyfansHandle?: string | null;
   modelName?: string | null;
-};
-
-type CreatorProfileUpsertPayload = Pick<
-  CreatorProfile,
-  | 'full_name'
-  | 'email'
-  | 'country'
-  | 'status'
-  | 'archetype'
-  | 'creator_dna_score'
-  | 'brand_clarity_score'
-  | 'monetisation_score'
-  | 'consistency_score'
-  | 'agency_opportunity_score'
-  | 'management_readiness'
-  | 'audience_strategy'
-  | 'recommended_pricing_model'
-  | 'top_vertical_1'
-  | 'top_vertical_2'
-  | 'top_vertical_3'
-  | 'consent_to_contact'
-> & {
-  first_name: string | null;
-  last_name: string | null;
-  onlyfans_handle: string | null;
-  model_name: string | null;
-  city: string | null;
-  mailing_list_opt_out: boolean;
-  consent_at: string | null;
 };
 
 const INVITE_LINK_SELECT_FIELDS = 'id,template_id,creator_profile_id,invite_code,creator_name,creator_email,notes,report_tier,status,status_updated_at,is_active,created_at,expires_at';
@@ -147,27 +104,6 @@ function normalizeQuestionKey(value: string): string {
     .replace(/^_+|_+$/g, '');
 }
 
-function uuidOrNull(value: string | null | undefined): string | null {
-  return value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-    ? value
-    : null;
-}
-
-function respondentSnapshot(responses: AssessmentResponses): Record<string, unknown> {
-  return {
-    first_name: normalizeNullableText(responses.first_name),
-    last_name: normalizeNullableText(responses.last_name),
-    full_name: normalizeNullableText(responses.full_name),
-    email: normalizeEmail(responses.email),
-    onlyfans_handle: normalizeOnlyFansHandle(responses.onlyfans_handle),
-    model_name: normalizeNullableText(responses.model_name),
-    city: normalizeNullableText(responses.city),
-    country: normalizeNullableText(responses.country),
-    consent: Boolean(responses.consent),
-    mailing_list_opt_out: Boolean(responses.mailing_list_opt_out),
-  };
-}
-
 function randomInviteCode(): string {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
@@ -178,9 +114,6 @@ async function findExistingCreatorProfile(
   email: string | null,
   onlyfansHandle: string | null
 ): Promise<CreatorProfile | null> {
-  // Public assessment flow: read as `anon` (behaves the same whether or not a
-  // creator is logged in). See publicSupabase docs in ./supabase.
-  const supabase = publicSupabase;
   const filters = [
     email ? `email.eq.${email}` : null,
     onlyfansHandle ? `onlyfans_handle.eq.${onlyfansHandle}` : null,
@@ -197,37 +130,6 @@ async function findExistingCreatorProfile(
 
   if (error) throw new Error(`Failed to find creator profile: ${error.message}`);
   return (data?.[0] ?? null) as CreatorProfile | null;
-}
-
-async function upsertCreatorProfile(payload: CreatorProfileUpsertPayload): Promise<CreatorProfile> {
-  // Public assessment flow: write as `anon` (never sets auth_user_id).
-  const supabase = publicSupabase;
-  const existing = await findExistingCreatorProfile(payload.email, payload.onlyfans_handle);
-
-  if (existing) {
-    const updatePayload = {
-      ...payload,
-      status: existing.status,
-    };
-    const { data, error } = await supabase
-      .from('creator_profiles')
-      .update(updatePayload)
-      .eq('id', existing.id)
-      .select()
-      .single();
-
-    if (error) throw new Error(`Failed to update profile: ${error.message}`);
-    return data as CreatorProfile;
-  }
-
-  const { data, error } = await supabase
-    .from('creator_profiles')
-    .insert(payload)
-    .select()
-    .single();
-
-  if (error) throw new Error(`Failed to create profile: ${error.message}`);
-  return data as CreatorProfile;
 }
 
 function splitCreatorName(fullName: string): { firstName: string | null; lastName: string | null } {
@@ -488,92 +390,59 @@ export async function getAssessmentTemplateBySlug(slug: string): Promise<Creator
   return flattenTemplate(template, questionRows, itemRows, branchRuleRows);
 }
 
+async function publicApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  const body = await response.json().catch(() => ({})) as { error?: string } & T;
+  if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+  return body;
+}
+
 export async function getAssessmentInviteLink(inviteCode: string): Promise<CreatorAssessmentInviteLink | null> {
-  // Public assessment flow: resolve invite via the anon client.
-  const supabase = publicSupabase;
   const code = inviteCode.trim();
   if (!code) return null;
+  const response = await fetch(`/api/public/invites/${encodeURIComponent(code)}`);
+  if (response.status === 404) return null;
+  const body = await response.json().catch(() => ({})) as {
+    invite?: Partial<CreatorAssessmentInviteLink> & { email_required?: boolean };
+    unavailable?: string | null;
+    error?: string;
+  };
+  if (!response.ok || !body.invite) throw new Error(body.error || 'Failed to load invite link');
+  return {
+    id: body.invite.id ?? '',
+    template_id: body.invite.template_id ?? '',
+    invite_code: body.invite.invite_code ?? code,
+    creator_name: body.invite.creator_name ?? '',
+    creator_email: null,
+    notes: null,
+    status: body.invite.status,
+    is_active: body.invite.is_active ?? false,
+    created_at: '',
+    expires_at: body.invite.expires_at ?? null,
+    email_required: body.invite.email_required === true,
+  } as CreatorAssessmentInviteLink;
+}
 
-  const { data: rpcData, error: rpcError } = await (supabase as any)
-    .rpc('get_creator_assessment_invite_status', { p_invite_code: code });
-
-  if (!rpcError) {
-    const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-    return (row ?? null) as CreatorAssessmentInviteLink | null;
-  }
-
-  const { data, error } = await (supabase as any)
-    .from('creator_assessment_links')
-    .select(INVITE_LINK_SELECT_FIELDS)
-    .eq('invite_code', code)
-    .maybeSingle();
-
-  if (error) {
-    const message = String(error.message ?? '');
-    if (isInviteLinkSchemaMismatch(message)) {
-      const { data: fallbackData, error: fallbackError } = await (supabase as any)
-        .from('creator_assessment_links')
-        .select(INVITE_LINK_BASE_SELECT_FIELDS)
-        .eq('invite_code', code)
-        .maybeSingle();
-
-      if (fallbackError) throw new Error(`Failed to load invite link: ${fallbackError.message}`);
-      return (fallbackData ?? null) as CreatorAssessmentInviteLink | null;
-    }
-  }
-
-  if (error) throw new Error(`Failed to load invite link: ${error.message}`);
-  return (data ?? null) as CreatorAssessmentInviteLink | null;
+export async function verifyPublicInviteEmail(inviteCode: string, email: string): Promise<void> {
+  await publicApi(`/api/public/invites/${encodeURIComponent(inviteCode.trim())}/verify`, {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
 }
 
 export async function setAssessmentInviteStatus(
   inviteCode: string | null | undefined,
   status: 'Opened' | 'Email Verified' | 'Started' | 'Completed'
 ): Promise<void> {
-  // Public assessment flow: update invite status via the anon client.
-  const supabase = publicSupabase;
   const code = inviteCode?.trim();
-  if (!code) return;
-
-  const { error } = await (supabase as any)
-    .rpc('set_creator_assessment_invite_status', {
-      p_invite_code: code,
-      p_status: status,
-    });
-
-  if (error) {
-    const message = String(error.message ?? '');
-    if (
-      message.includes('set_creator_assessment_invite_status')
-      || message.includes('schema cache')
-      || message.includes('does not exist')
-    ) {
-      return;
-    }
-    throw new Error(`Failed to update invite status: ${message}`);
-  }
-
-  const eventTypeByStatus: Partial<Record<typeof status, string>> = {
-    Opened: 'invite.opened',
-    Started: 'assessment.started',
-    Completed: 'assessment.completed',
-  };
-  const eventType = eventTypeByStatus[status];
-  if (!eventType) return;
-
-  const invite = await getAssessmentInviteLink(code).catch(() => null);
-  if (!invite?.creator_profile_id) return;
-
-  await trackCreatorEvent({
-    profileId: invite.creator_profile_id,
-    eventType,
-    details: {
-      invite_code: code,
-      invite_link_id: invite.id,
-      invite_status: status,
-      detected_at: new Date().toISOString(),
-    },
-  }).catch(() => undefined);
+  if (!code || status === 'Completed') return;
+  await publicApi(`/api/public/invites/${encodeURIComponent(code)}/status`, {
+    method: 'POST',
+    body: JSON.stringify({ status }),
+  });
 }
 
 export async function submitAssessment(
@@ -587,300 +456,23 @@ export async function submitAssessment(
   report: CreatorReport;
   dnaProfile: CreatorDnaProfile;
 }> {
-  // Public assessment completion: the entire write path (assessment RPC, report,
-  // DNA, profile pointers, status events, completion outbox) must run as `anon`
-  // — the events outbox insert policy is anon-only. Force the anonymous client
-  // so a logged-in creator's retake behaves exactly like a public submission.
-  const supabase = publicSupabase;
-  const scoringResponses = normalizeAssessmentEvidence(responses);
-  // 1. Score the assessment
-  if (responses.audience_target === null) {
-    throw new Error('Audience target is required');
-  }
-
-  const baselineResult = scoreAssessment(scoringResponses);
-  const slug = generateReportSlug(responses.full_name);
-  const runtimeTemplate = template ?? await getDefaultAssessmentTemplate();
-  const includedQuestions = (runtimeTemplate?.questions ?? []).filter(q => q.is_included);
-  const respondent = respondentSnapshot(responses);
-  const assessmentSnapshot = runtimeTemplate
-    ? {
-        template_id: runtimeTemplate.id,
-        template_slug: runtimeTemplate.slug,
-        template_name: runtimeTemplate.name,
-        template_description: runtimeTemplate.description,
-        invite_link_id: invite?.id ?? null,
-        invite_code: invite?.invite_code ?? null,
-        creator_name: invite?.creator_name ?? null,
-        captured_at: new Date().toISOString(),
-        question_snapshot: includedQuestions,
-      }
-    : null;
-
-  // 2. Create or update creator profile
-  const consentToContact = !responses.mailing_list_opt_out && responses.consent;
-  const profile = await upsertCreatorProfile({
-    full_name: responses.full_name,
-    first_name: normalizeNullableText(responses.first_name),
-    last_name: normalizeNullableText(responses.last_name),
-    email: normalizeEmail(responses.email),
-    onlyfans_handle: normalizeOnlyFansHandle(responses.onlyfans_handle),
-    model_name: normalizeNullableText(responses.model_name),
-    city: normalizeNullableText(responses.city),
-    country: normalizeNullableText(responses.country),
-    status: 'Completed',
-    archetype: baselineResult.archetype,
-    creator_dna_score: baselineResult.scores.creator_dna,
-    brand_clarity_score: baselineResult.scores.brand_clarity,
-    monetisation_score: baselineResult.scores.monetisation,
-    consistency_score: baselineResult.scores.consistency,
-    agency_opportunity_score: baselineResult.scores.agency_opportunity,
-    management_readiness: baselineResult.management_readiness,
-    audience_strategy: responses.audience_target,
-    recommended_pricing_model: baselineResult.pricing_strategy,
-    top_vertical_1: baselineResult.top_verticals[0]?.name ?? null,
-    top_vertical_2: baselineResult.top_verticals[1]?.name ?? null,
-    top_vertical_3: baselineResult.top_verticals[2]?.name ?? null,
-    mailing_list_opt_out: responses.mailing_list_opt_out,
-    consent_to_contact: consentToContact,
-    consent_at: consentToContact ? new Date().toISOString() : null,
+  const inviteCode = invite?.invite_code?.trim();
+  const templateSlug = template?.slug?.trim();
+  if (!inviteCode || !templateSlug) throw new Error('A valid assessment invite is required');
+  const saved = await publicApi<{ report_slug: string }>('/api/public/assessments/submit', {
+    method: 'POST',
+    body: JSON.stringify({
+      inviteCode,
+      templateSlug,
+      responses,
+      reportTier: options.reportTier ?? invite?.report_tier ?? 'free',
+    }),
   });
-  const profileId = profile.id;
-
-  // 3. Create assessment
-  const { data: assessment, error: assessmentErr } = await (supabase as any)
-    .rpc('submit_creator_assessment', {
-      p_creator_profile_id: profileId,
-      p_template_id: uuidOrNull(runtimeTemplate?.id),
-      p_template_slug: runtimeTemplate?.slug ?? null,
-      p_invite_link_id: uuidOrNull(invite?.id),
-      p_invite_code: invite?.invite_code ?? null,
-      p_creator_name: invite?.creator_name ?? null,
-      p_responses: scoringResponses,
-      p_answers: responses,
-      p_respondent: respondent,
-      p_assessment_snapshot: assessmentSnapshot,
-      p_creator_dna_score: baselineResult.scores.creator_dna,
-      p_brand_clarity_score: baselineResult.scores.brand_clarity,
-      p_monetisation_score: baselineResult.scores.monetisation,
-      p_consistency_score: baselineResult.scores.consistency,
-      p_agency_opportunity_score: baselineResult.scores.agency_opportunity,
-    });
-
-  if (assessmentErr) throw new Error(`Failed to save assessment: ${assessmentErr.message}`);
-
-  // 4. Generate Creator Intelligence and canonical Creator DNA profile
-  const intelligence = createCreatorIntelligenceResult({
-    creatorProfileId: profileId,
-    assessmentId: assessment.id,
-    responses: scoringResponses,
-    questions: includedQuestions,
-    reportTier: options.reportTier ?? 'free',
-  });
-  const dnaProfileInput = intelligence.creator_dna;
-  const { data: dnaProfile, error: dnaProfileErr } = await supabase
-    .from('creator_dna_profiles')
-    .insert({
-      creator_profile_id: dnaProfileInput.creator_profile_id,
-      assessment_id: dnaProfileInput.assessment_id,
-      creator_dna_primary: dnaProfileInput.creator_dna_primary,
-      creator_dna_secondary: dnaProfileInput.creator_dna_secondary,
-      confidence: dnaProfileInput.confidence,
-      fantasy_archetype: dnaProfileInput.fantasy_archetype,
-      archetype_confidence: dnaProfileInput.archetype_confidence,
-      authenticity_band: dnaProfileInput.authenticity_band,
-      authenticity_flags: dnaProfileInput.authenticity_flags,
-      growth_constraints: dnaProfileInput.growth_constraints,
-      monetisation_readiness: dnaProfileInput.monetisation_readiness,
-      agency_opportunity_score: dnaProfileInput.agency_opportunity_score,
-      agency_opportunity_band: dnaProfileInput.agency_opportunity_band,
-      summary: dnaProfileInput.summary,
-    })
-    .select()
-    .single();
-
-  if (dnaProfileErr) throw new Error(`Failed to save DNA profile: ${dnaProfileErr.message}`);
-
-  // 5. Create report as a presentation view over Creator DNA
-  const reportData: ReportData = intelligence.report;
-  const completedAt = new Date().toISOString();
-  const agencyInterest = Boolean(profile.status === 'Interested' || reportData.agency_recommendation.agency_priority === 'high');
-  const recommendedNextAction = determineCreatorCompletionNextAction({
-    profile,
-    assessment,
-    invite,
-    reportData,
-    completedAt,
-  });
-  const creatorNextAction = determineCreatorPublicNextAction({
-    profile,
-    assessment,
-    reportData,
-  });
-  const reportDataWithRouting: ReportData = {
-    ...reportData,
-    completion_routing: {
-      recommended_next_action: recommendedNextAction,
-      creator_next_action: creatorNextAction,
-      completed_at: completedAt,
-      agency_interest: agencyInterest,
-      consent: profile.consent_to_contact,
-      identity_complete: Boolean(profile.full_name && profile.email && profile.country),
-      conflict: Boolean(
-        reportData.creator_dna_profile?.authenticity_band === 'Potential Conflict'
-        || (reportData.internal_agency_scores.brand_risk ?? 0) >= 70
-      ),
-    },
-  };
-
-  const generationContext = buildCreatorReportGenerationContext({
-    profile,
-    assessment,
-    assessmentTemplate: runtimeTemplate,
-    questions: includedQuestions,
-    responses: scoringResponses,
-    baselineResult,
-    intelligence,
-    reportData: reportDataWithRouting,
-  });
-  const capturedKeys = new Set(includedQuestions.flatMap(q => [q.question_key, q.response_key]));
-  const evidenceDerivation = deriveReportEvidence({ ...generationContext,
-    answers: Object.fromEntries(Object.entries(generationContext.answers).filter(([key]) => capturedKeys.has(key))) });
-  reportDataWithRouting.evidence_guidance = evidenceDerivation.renderedSections.flatMap(section =>
-    section.blocks.map(block => ({ heading: block.heading ?? section.title, content: block.content })));
-  const { data: report, error: reportErr } = await (supabase as any)
-    .rpc('fyv_persist_legacy_creator_report', {
-      p_creator_profile_id: profileId,
-      p_assessment_id: assessment.id,
-      p_invite_code: invite?.invite_code ?? assessment.invite_code,
-      p_creator_dna_profile_id: dnaProfile.id,
-      p_report_slug: slug,
-      p_report_json: reportDataWithRouting,
-      p_generation_context: { ...generationContext, answerInterpretationVersion: ANSWER_INTERPRETATION_VERSION,
-        evidenceDerivation },
-    })
-    .single();
-
-  if (reportErr) throw new Error(`Failed to save report: ${reportErr.message}`);
-
-  // 6. Link latest assessment & report to profile
-  await supabase
-    .from('creator_profiles')
-    .update({
-      latest_assessment_id: assessment.id,
-      latest_report_id: report.id,
-      archetype: reportDataWithRouting.archetype,
-      creator_dna_score: reportDataWithRouting.scores.creator_dna,
-      brand_clarity_score: reportDataWithRouting.scores.brand_clarity,
-      monetisation_score: reportDataWithRouting.scores.monetisation,
-      consistency_score: reportDataWithRouting.scores.consistency,
-      agency_opportunity_score: reportDataWithRouting.scores.agency_opportunity,
-      management_readiness: reportDataWithRouting.management_readiness,
-      recommended_pricing_model: reportDataWithRouting.pricing_strategy,
-      top_vertical_1: reportDataWithRouting.top_verticals[0]?.name ?? null,
-      top_vertical_2: reportDataWithRouting.top_verticals[1]?.name ?? null,
-      top_vertical_3: reportDataWithRouting.top_verticals[2]?.name ?? null,
-    })
-    .eq('id', profileId);
-
-  // 6b. Publish the Creator Intelligence Package snapshot (FYV → downstream handoff).
-  //
-  // Delegates to the FYV intelligence publisher, which resolves the FMF shadow
-  // creator (of_creators, via onlyfans_handle == username), reconciles the
-  // creator_intelligence_snapshots row + opportunity projections, and emits a
-  // `creator.intelligence_package.published` integration event. It is
-  // deliberately NON-FATAL: a resolve miss or a not-yet-deployed RPC records a
-  // diagnostic and returns — it must never block a completed assessment. FMF
-  // consumption (resolving via external_identity, advancing onboarding) is a
-  // separate downstream task and is NOT performed here.
-  await publishCreatorIntelligencePackage({
-    creatorProfileId: profileId,
-    assessmentId: assessment.id,
-    reportId: report.id,
-    reportData: reportDataWithRouting,
-  });
-
-  const completionPayload = buildCreatorAssessmentCompletedPayload({
-    profile: {
-      ...profile,
-      latest_assessment_id: assessment.id,
-      latest_report_id: report.id,
-      archetype: reportDataWithRouting.archetype,
-      creator_dna_score: reportDataWithRouting.scores.creator_dna,
-      brand_clarity_score: reportDataWithRouting.scores.brand_clarity,
-      monetisation_score: reportDataWithRouting.scores.monetisation,
-      consistency_score: reportDataWithRouting.scores.consistency,
-      agency_opportunity_score: reportDataWithRouting.scores.agency_opportunity,
-      management_readiness: reportDataWithRouting.management_readiness,
-      recommended_pricing_model: reportDataWithRouting.pricing_strategy,
-      top_vertical_1: reportDataWithRouting.top_verticals[0]?.name ?? null,
-      top_vertical_2: reportDataWithRouting.top_verticals[1]?.name ?? null,
-      top_vertical_3: reportDataWithRouting.top_verticals[2]?.name ?? null,
-    },
-    invite,
-    assessment,
-    report: {
-      ...report,
-      report_json: reportDataWithRouting,
-    },
-    completedAt,
-    recommendedNextAction,
-    creatorNextAction,
-  });
-
-  const { error: outboxError } = await (supabase as any).rpc('fyv_emit_event', {
-    p_event_type: 'creator.assessment.completed',
-    p_entity_type: 'creator_profile',
-    p_entity_id: profileId,
-    p_payload: completionPayload,
-  });
-
-  if (outboxError) throw new Error(`Failed to write FYV completion outbox event: ${outboxError.message}`);
-
-  const eventDetails = {
-    assessment_id: assessment.id,
-    dna_profile_id: dnaProfile.id,
-    report_id: report.id,
-    report_slug: slug,
-    template_id: runtimeTemplate?.id ?? null,
-    template_slug: runtimeTemplate?.slug ?? null,
-    invite_code: invite?.invite_code ?? null,
-    creator_name: invite?.creator_name ?? null,
-  };
-
-  await supabase.from('creator_status_events').insert([
-    {
-      creator_profile_id: profileId,
-      event_type: 'assessment.completed',
-      details: eventDetails,
-    },
-    {
-      creator_profile_id: profileId,
-      event_type: 'report.generated',
-      details: eventDetails,
-    },
-  ]);
-
   return {
-    profile: {
-      ...profile,
-      latest_assessment_id: assessment.id,
-      latest_report_id: report.id,
-      archetype: reportData.archetype,
-      creator_dna_score: reportData.scores.creator_dna,
-      brand_clarity_score: reportData.scores.brand_clarity,
-      monetisation_score: reportData.scores.monetisation,
-      consistency_score: reportData.scores.consistency,
-      agency_opportunity_score: reportData.scores.agency_opportunity,
-      management_readiness: reportData.management_readiness,
-      recommended_pricing_model: reportData.pricing_strategy,
-      top_vertical_1: reportData.top_verticals[0]?.name ?? null,
-      top_vertical_2: reportData.top_verticals[1]?.name ?? null,
-      top_vertical_3: reportData.top_verticals[2]?.name ?? null,
-    },
-    assessment,
-    report,
-    dnaProfile: dnaProfile as CreatorDnaProfile,
+    profile: { id: '' } as CreatorProfile,
+    assessment: { id: '' } as CreatorAssessment,
+    report: { report_slug: saved.report_slug } as CreatorReport,
+    dnaProfile: { id: '' } as CreatorDnaProfile,
   };
 }
 
@@ -889,8 +481,6 @@ export async function requestStrategyDiscussion(input: {
   reportSlug: string;
   notes?: string;
 }): Promise<void> {
-  // Creator-facing engagement: write as `anon` (report page + /my).
-  const supabase = publicSupabase;
   const requestedAt = new Date().toISOString();
   const details = {
     report_slug: input.reportSlug,
@@ -933,8 +523,6 @@ export async function trackAgencyCalendarClick(input: {
   profileId: string;
   reportSlug: string;
 }): Promise<void> {
-  // Creator-facing engagement: write as `anon` (report page + /my).
-  const supabase = publicSupabase;
   const clickedAt = new Date().toISOString();
   const details = {
     report_slug: input.reportSlug,
@@ -974,8 +562,6 @@ export async function trackCreatorServicesClick(input: {
   profileId: string;
   reportSlug: string;
 }): Promise<void> {
-  // Creator-facing engagement: write as `anon` (report page + /my).
-  const supabase = publicSupabase;
   const clickedAt = new Date().toISOString();
   const details = {
     report_slug: input.reportSlug,
@@ -997,8 +583,6 @@ export async function trackCreatorEvent(input: {
   eventType: string;
   details?: Record<string, unknown>;
 }): Promise<void> {
-  // Creator-facing engagement: write as `anon` (report page + /my).
-  const supabase = publicSupabase;
   const { error } = await supabase.from('creator_status_events').insert({
     creator_profile_id: input.profileId,
     event_type: input.eventType,
@@ -1008,14 +592,23 @@ export async function trackCreatorEvent(input: {
   if (error) throw new Error(`Failed to track creator event: ${error.message}`);
 }
 
+export async function trackPublicReportEvent(input: {
+  reportSlug: string;
+  eventType: string;
+  details?: Record<string, unknown>;
+}): Promise<void> {
+  await publicApi(`/api/public/reports/${encodeURIComponent(input.reportSlug)}/events`, {
+    method: 'POST',
+    body: JSON.stringify({ eventType: input.eventType, details: input.details ?? {} }),
+  });
+}
+
 export async function confirmStrategyMeetingBooked(input: {
   profileId: string;
   reportSlug?: string;
   bookingTimestamp?: string;
   calendlyEventUri?: string;
 }): Promise<void> {
-  // Creator-facing engagement: write as `anon` (report page + /my).
-  const supabase = publicSupabase;
   const bookedAt = input.bookingTimestamp ?? new Date().toISOString();
   const details = {
     report_slug: normalizeNullableText(input.reportSlug),
@@ -1062,15 +655,11 @@ export async function getCreatorProfile(profileId: string): Promise<CreatorProfi
 }
 
 export async function getReportBySlug(slug: string): Promise<CreatorReport | null> {
-  // Public report page: always read via the anonymous client (shareable by slug,
-  // no auth required, no regression for public visitors or logged-in creators).
-  const supabase = publicSupabase;
-  const { data } = await supabase
-    .from('creator_reports')
-    .select()
-    .eq('report_slug', slug)
-    .single();
-  return data as CreatorReport | null;
+  const response = await fetch(`/api/public/reports/${encodeURIComponent(slug)}`);
+  if (response.status === 404) return null;
+  const body = await response.json().catch(() => ({})) as { report?: CreatorReport; error?: string };
+  if (!response.ok || !body.report) throw new Error(body.error || 'Failed to load report');
+  return body.report;
 }
 
 // ── Creator self-service (authenticated /my) ─────────────────────────────────

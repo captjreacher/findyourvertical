@@ -69,8 +69,9 @@ test('EXECUTE granted to anon (completion path) + service_role (backfill)', () =
 });
 
 // ── Completion-flow wiring (static, over creators-api.ts) ────────────────────
-test('submitAssessment calls the publisher, not the removed RPC/table', () => {
-  assert.ok(/publishCreatorIntelligencePackage\(/.test(api), 'publisher wired');
+test('public submit publishes intelligence from the Worker, not the removed RPC/table', () => {
+  const worker = readFileSync(new URL('../worker/public-assessment.ts', import.meta.url), 'utf8');
+  assert.ok(/fyv_publish_intelligence_snapshot/.test(worker), 'worker publishes snapshot');
   assert.ok(!/publish_creator_intelligence_package/.test(api), 'no reference to removed RPC');
   assert.ok(!/creator_intelligence_packages/.test(api), 'no reference to removed packages table');
   assert.ok(!/buildIntelligencePackageBody/.test(api), 'no reference to removed builder');
