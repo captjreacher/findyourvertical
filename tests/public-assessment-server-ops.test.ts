@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 
-const sql = readFileSync(new URL('../supabase/migrations/20261231120000_fyv_public_assessment_server_ops.sql', import.meta.url), 'utf8');
+const sql = readFileSync(new URL('../supabase/migrations/20261231123219_fyv_public_assessment_server_ops.sql', import.meta.url), 'utf8');
 const api = readFileSync(new URL('../src/lib/creators-api.ts', import.meta.url), 'utf8');
 const wizard = readFileSync(new URL('../src/components/wizard/AssessmentWizard.tsx', import.meta.url), 'utf8');
 const report = readFileSync(new URL('../src/components/report/ReportPage.tsx', import.meta.url), 'utf8');
