@@ -45,7 +45,7 @@ test('strict 1:1 uniqueness + one pending invitation', () => {
 test('tokens are hashed (bytea) and never stored raw', () => {
   has(sql, /token_hash\s+bytea not null unique/i, 'token_hash bytea unique');
   has(sql, /digest\(v_raw, 'sha256'\)/i, 'stores sha256 hash');
-  has(sql, /encode\(gen_random_bytes\(32\), 'hex'\)/i, 'secure random raw token');
+  has(sql, /gen_random_uuid\(\)::text \|\| clock_timestamp\(\)::text/i, 'secure random raw token');
   // The raw token is only ever returned, never inserted into a column.
   assert.ok(!/insert into public\.creator_invitations[\s\S]*?v_raw\b(?![^)]*digest)/i.test(exec) || /digest\(v_raw/i.test(exec), 'raw token only hashed on insert');
 });
@@ -83,7 +83,7 @@ test('all RPCs are SECURITY DEFINER with pinned search_path', () => {
     has(sql, new RegExp(`create or replace function public\\.${fn}`, 'i'), `${fn} defined`);
   }
   assert.equal((exec.match(/security definer/gi) || []).length, 5, 'five definer functions');
-  assert.equal((exec.match(/set search_path = public, pg_temp/gi) || []).length, 5, 'search_path pinned x5');
+  assert.equal((exec.match(/set search_path = public, extensions, pg_temp/gi) || []).length, 5, 'search_path pinned x5');
 });
 
 test('privilege boundaries: accept/validate service_role-only; invite agency; activate authenticated', () => {

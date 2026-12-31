@@ -1,71 +1,54 @@
-# Creators Cockpit
+# Find Your Vertical
 
-Find Your Vertical — public creator vertical assessment tool + agency management workspace for OFManager.com's creator pipeline.
+Public creator assessment and agency workspace. The browser app and the API run as one Cloudflare Worker.
 
 ## Architecture
 
-Two surfaces in one app:
-
-- **Public** (`/`, `/report/:slug`) — creator-facing assessment wizard with scoring engine and shareable brand strategy reports
-- **Cockpit** (`/cockpit`) — authenticated agency workspace for creator pipeline management, status tracking, and portfolio oversight
+- **Public assessment** (`/`, invite pages, `/report/:slug`) loads templates with the anon Supabase client, then calls Worker routes under `/api/public/*`.
+- **Submit** is `POST /api/public/assessments/submit`. The Worker uses the service role and `fyv_submit_public_assessment`. The browser does not write creator profiles, assessments, reports, or invite status.
+- **Invite lookup, email check, and report reads** also go through `/api/public/*`.
+- **Creator access invites** use `/api/creators/*`. Accepting an invite provisions the account. The accept response does not include a sign-in link; the creator signs in with email.
+- **Cockpit and creator dashboard** use the signed-in Supabase client. Row access is the `authenticated` role.
 
 ## Stack
 
-- React 19 + Vite 6 + TypeScript
+- React 19, Vite 6, TypeScript
 - Tailwind CSS v4
-- Supabase (Mgrnz-web project: `jqfodlzcsgfocyuawzyx`)
-- React Router v7 (hash-free browser routing)
-- Deploy target: Cloudflare Workers (Wrangler)
+- Supabase project `jqfodlzcsgfocyuawzyx` (Mgrnz-web). This database is shared with other apps. FYV migrations must not change shared tables such as `contacts`.
+- Cloudflare Workers
 
 ## Setup
 
 ```bash
 cp .env.example .env
-# Fill in VITE_SUPABASE_ANON_KEY from Supabase project settings
+# Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
 npm install
 npm run dev
 ```
 
+Worker secrets (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) stay on the Worker. They are not `VITE_` variables.
+
 ## Database
 
-Migrations live in `supabase/migrations/`. Run them against the Mgrnz-web Supabase project.
+Migrations live in `supabase/migrations/`. Apply them to the shared Mgrnz-web project after review. Merging to `main` does not apply migrations.
 
-Tables:
-- `creator_profiles` — primary entity
-- `creator_assessments` — responses + scores
-- `creator_reports` — generated brand strategy reports
-- `creator_notes` — agency notes
-- `creator_status_events` — lifecycle audit trail
+Public template reads still need anon `SELECT` on the assessment template tables and anon `EXECUTE` on `create_public_assessment_invite`. Other public creator reads and writes go through the Worker.
 
-All tables have RLS enabled. Creator creation is public (anon assessment flow); read/write on all other tables is authenticated (agency users only).
+## Checks
 
-## Creator Lifecycle
+```bash
+npm run typecheck
+npm run build
+npm test
+```
 
-prospect → assessed → qualified → interviewed → accepted → onboarding → active → (paused) → offboarded
+GitHub Actions runs those three commands on pull requests.
 
 ## Deployment
+
+Cloudflare Builds deploys `main` with `npx wrangler deploy`. A merge to `main` goes live. Do not use `wrangler versions upload` for production deploys.
 
 ```bash
 npm run build
 npm run deploy
-```
-
-Deploys to Cloudflare Workers as `findyourvertical`.
-
-## Project Structure
-
-```
-src/
-├── components/
-│   ├── wizard/        # Public assessment wizard
-│   ├── report/        # Public report page
-│   └── cockpit/       # Agency workspace (auth-gated)
-├── lib/
-│   ├── supabase.ts    # Supabase client
-│   ├── scoring.ts     # Scoring engine + archetype classifier
-│   └── creators-api.ts # All API calls
-├── types/
-│   └── creator.ts     # Domain types
-├── App.tsx            # Route definitions
-└── main.tsx           # Entry point
 ```

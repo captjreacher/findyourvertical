@@ -1081,7 +1081,7 @@ export async function validateCreatorAccessInvite(
   };
 }
 
-/** Public: accept an access invite — provisions the creator's account + returns a magic link. */
+/** Public: accept an access invite and provision the creator's account. Sign-in is a separate email step. */
 export async function acceptCreatorAccessInvite(
   token: string,
 ): Promise<{ ok: boolean; code?: string; email?: string; magicLink?: string | null; relationshipState?: string; next?: string }> {
@@ -1953,35 +1953,6 @@ export async function createPublicAssessmentInvite(
     throw new Error('Failed to issue assessment invite (empty response).');
   }
   return data as PublicAssessmentInviteResult;
-}
-
-/**
- * @deprecated FYV-ONBOARD-2 (2026-07-14): the public assessment onboarding
- * flow no longer routes through creator_invite_requests. The public
- * assessment-start card (components/public/PublicAssessmentStart) now calls
- * createPublicAssessmentInvite above, which issues a working assessment invite
- * immediately. This helper is kept only so historic references keep compiling;
- * it does not participate in the assessment-invite path.
- */
-export async function createCreatorInviteRequest(input: {
-  name: string;
-  email: string;
-  onlyfansHandle?: string | null;
-}): Promise<void> {
-  const name = normalizeNullableText(input.name);
-  const email = normalizeEmail(input.email);
-  if (!name || !email) throw new Error('Name and email are required to request an invite.');
-
-  const { error } = await (supabase as any)
-    .from('creator_invite_requests')
-    .insert({
-      name,
-      email,
-      onlyfans_handle: normalizeOnlyFansHandle(input.onlyfansHandle),
-      status: 'New',
-    });
-
-  if (error) throw new Error(`Failed to request invite: ${error.message}`);
 }
 
 export async function getCreatorInviteRequests(): Promise<CreatorInviteRequest[]> {

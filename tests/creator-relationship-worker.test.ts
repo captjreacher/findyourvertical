@@ -133,16 +133,17 @@ test('validate: happy → ok:true + email, no consume', async () => {
 
 // ── accept (public POST) ──────────────────────────────────────────────────────
 
-test('accept: happy → 200 accepted + magic link', async () => {
+test('accept: happy → 200 accepted and no magic link', async () => {
   const { fetchImpl, calls } = harness();
   const res = await handleAcceptInvite(new Request('https://app/api/creators/invite/accept', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'RAW' }) }), env, { fetch: fetchImpl });
   assert.equal(res.status, 200);
-  const j = await res.json() as { ok: boolean; relationshipState: string; magicLink: string | null };
+  const j = await res.json() as { ok: boolean; relationshipState: string; magicLink?: string | null };
   assert.equal(j.ok, true);
   assert.equal(j.relationshipState, 'accepted');
-  assert.ok(j.magicLink && j.magicLink.includes('/auth/v1/verify'));
+  assert.equal(j.magicLink, undefined);
   assert.ok(calls.some(c => c.startsWith('POST') && c.includes('/auth/v1/admin/users')), 'provisions auth user');
   assert.ok(calls.some(c => c.includes('accept_creator_access_invitation')), 'consumes invitation');
+  assert.ok(!calls.some(c => c.includes('/auth/v1/admin/generate_link')), 'does not mint a session link for the token holder');
 });
 
 test('accept: already accepted → 409', async () => {
@@ -168,6 +169,29 @@ test('accept: existing auth user resolved via admin list when create says exists
   const res = await handleAcceptInvite(new Request('https://app/api/creators/invite/accept', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'RAW' }) }), env, { fetch: fetchImpl });
   assert.equal(res.status, 200);
   assert.ok(calls.some(c => c.startsWith('GET') && c.includes('/auth/v1/admin/users')), 'falls back to list');
+});
+
+test('accept: existing auth user on a later admin page is still found', async () => {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const u = typeof input === 'string' ? input : input.toString();
+    const method = (init?.method || 'GET').toUpperCase();
+    calls.push(`${method} ${u}`);
+    const ok = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+    if (u.includes('/rest/v1/rpc/validate_creator_access_invitation')) return ok({ ok: true, email: 'later@x.co', relationship_state: 'invited' });
+    if (u.includes('/rest/v1/rpc/accept_creator_access_invitation')) return ok({ ok: true, relationship_state: 'accepted', email: 'later@x.co' });
+    if (u.includes('/auth/v1/admin/users') && method === 'POST') return ok({ code: 'email_exists' }, 422);
+    if (u.includes('/auth/v1/admin/users') && u.includes('page=1')) {
+      return ok({ users: Array.from({ length: 200 }, (_, i) => ({ id: `u${i}`, email: `other${i}@x.co` })) });
+    }
+    if (u.includes('/auth/v1/admin/users') && u.includes('page=2')) {
+      return ok({ users: [{ id: 'auth-later', email: 'later@x.co' }] });
+    }
+    return ok({ error: 'unexpected ' + u }, 400);
+  }) as unknown as typeof fetch;
+  const res = await handleAcceptInvite(new Request('https://app/api/creators/invite/accept', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'RAW' }) }), env, { fetch: fetchImpl });
+  assert.equal(res.status, 200);
+  assert.ok(calls.some(c => c.includes('page=2')), 'reads past the first 200 users');
 });
 
 // ── activate ──────────────────────────────────────────────────────────────────

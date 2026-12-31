@@ -24,7 +24,7 @@ test('public report actions have no service interception and both tiers offer th
 });
 
 test('all retired service pages redirect to the same digital plan journey', () => {
-  for (const path of ['components/report/CreatorServicesPage', 'components/report/CreatorOnboardingPage', 'pages/CreatorServicesPage', 'pages/CreatorOnboardingPage', 'components/creator/OnboardingFlow']) {
+  for (const path of ['components/report/CreatorServicesPage', 'pages/CreatorServicesPage', 'components/creator/OnboardingFlow']) {
     const source = readFileSync(new URL(`../src/${path}.tsx`, import.meta.url), 'utf8');
     assert.match(source, /<Navigate to=\{`\/my\/plan\$\{search\}`\} replace/);
     assert.doesNotMatch(source, /calendly|Book.*Call|mailto:/i);

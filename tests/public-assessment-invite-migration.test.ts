@@ -171,9 +171,8 @@ test('createPublicAssessmentInvite calls the RPC via publicSupabase (anon path)'
   has(api, /validatePublicAssessmentInviteInput\(input\)/, 'runs pure validator before the network');
 });
 
-test('createCreatorInviteRequest is retained but marked @deprecated (not removed)', () => {
-  has(api, /@deprecated FYV-ONBOARD-2/, 'has deprecation marker');
-  has(api, /export async function createCreatorInviteRequest/, 'helper still exists (compile-time safety)');
+test('createCreatorInviteRequest is removed', () => {
+  missing(api, /export async function createCreatorInviteRequest/, 'unused helper deleted');
 });
 
 // ── Public assessment-start wiring (homepage acquisition surface) ─────────────
