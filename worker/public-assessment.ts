@@ -87,14 +87,28 @@ async function readBody(request: Request, limit: number): Promise<{ ok: true; va
   }
 }
 
+// Workers' fetch throws Illegal invocation when called as a method (`deps.fetch(...)`).
+// Call it as a bare function so `this` is not the deps object.
+function send(deps: PublicDeps, input: string, init?: RequestInit): Promise<Response> {
+  const fetchImpl = deps.fetch;
+  return fetchImpl(input, init);
+}
+
+function logFailure(scope: string, err: unknown): void {
+  console.error(scope, err);
+}
+
 async function restGet<T>(env: PublicEnv, path: string, deps: PublicDeps): Promise<T> {
-  const res = await deps.fetch(`${env.SUPABASE_URL}/rest/v1/${path}`, { headers: serviceHeaders(env) });
-  if (!res.ok) throw new Error(`read_failed_${res.status}`);
+  const res = await send(deps, `${env.SUPABASE_URL}/rest/v1/${path}`, { headers: serviceHeaders(env) });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`read_failed_${res.status}${detail ? ` ${detail.slice(0, 300)}` : ''}`);
+  }
   return (await res.json()) as T;
 }
 
 async function rpc(env: PublicEnv, fn: string, args: Record<string, unknown>, deps: PublicDeps) {
-  const res = await deps.fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+  const res = await send(deps, `${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: 'POST',
     headers: serviceHeaders(env),
     body: JSON.stringify(args),
@@ -206,7 +220,8 @@ export async function handlePublicInviteLookup(request: Request, env: PublicEnv,
     const unavailable = inviteState(invite, deps.now?.() ?? Date.now());
     if (!invite || unavailable === 'Invite not found') return json({ error: 'not_found' }, 404);
     return json({ invite: publicInvite(invite), unavailable });
-  } catch {
+  } catch (err) {
+    logFailure('public invite lookup failed', err);
     return json({ error: 'lookup_failed' }, 502);
   }
 }
@@ -229,7 +244,8 @@ export async function handlePublicInviteVerify(request: Request, env: PublicEnv,
       return json({ ok: false, error: 'Email does not match invite' }, 403);
     }
     return json({ ok: true });
-  } catch {
+  } catch (err) {
+    logFailure('public invite verify failed', err);
     return json({ error: 'verify_failed' }, 502);
   }
 }
@@ -247,11 +263,14 @@ export async function handlePublicInviteStatus(request: Request, env: PublicEnv,
     const unavailable = inviteState(invite, deps.now?.() ?? Date.now());
     if (!invite || unavailable) return json({ error: unavailable ?? 'not_found' }, invite ? 409 : 404);
     const updated = await rpc(env, 'set_creator_assessment_invite_status', { p_invite_code: code, p_status: status }, deps);
-    if (!updated.ok) return json({ error: 'status_failed' }, 502);
+    if (!updated.ok) {
+      logFailure('public invite status update failed', updated.data);
+      return json({ error: 'status_failed' }, 502);
+    }
     if (invite.creator_profile_id) {
       const eventType = status === 'Opened' ? 'invite.opened' : status === 'Started' ? 'assessment.started' : null;
       if (eventType) {
-        await deps.fetch(`${env.SUPABASE_URL}/rest/v1/creator_status_events`, {
+        await send(deps, `${env.SUPABASE_URL}/rest/v1/creator_status_events`, {
           method: 'POST',
           headers: { ...serviceHeaders(env), prefer: 'return=minimal' },
           body: JSON.stringify({
@@ -259,11 +278,12 @@ export async function handlePublicInviteStatus(request: Request, env: PublicEnv,
             event_type: eventType,
             details: { invite_code: code, invite_link_id: invite.id, invite_status: status },
           }),
-        }).catch(() => undefined);
+        }).catch((err: unknown) => logFailure('public invite status event failed', err));
       }
     }
     return json({ ok: true });
-  } catch {
+  } catch (err) {
+    logFailure('public invite status failed', err);
     return json({ error: 'status_failed' }, 502);
   }
 }
@@ -281,7 +301,8 @@ export async function handlePublicReportLookup(request: Request, env: PublicEnv,
     const report = rows[0];
     if (!report) return json({ error: 'not_found' }, 404);
     return json({ report });
-  } catch {
+  } catch (err) {
+    logFailure('public report lookup failed', err);
     return json({ error: 'lookup_failed' }, 502);
   }
 }
@@ -308,7 +329,7 @@ export async function handlePublicReportEvent(request: Request, env: PublicEnv, 
     );
     const report = rows[0];
     if (!report) return json({ error: 'not_found' }, 404);
-    const inserted = await deps.fetch(`${env.SUPABASE_URL}/rest/v1/creator_status_events`, {
+    const inserted = await send(deps, `${env.SUPABASE_URL}/rest/v1/creator_status_events`, {
       method: 'POST',
       headers: { ...serviceHeaders(env), prefer: 'return=minimal' },
       body: JSON.stringify({
@@ -317,9 +338,13 @@ export async function handlePublicReportEvent(request: Request, env: PublicEnv, 
         details: { ...(details as Record<string, unknown> | undefined), report_slug: slug },
       }),
     });
-    if (!inserted.ok) return json({ error: 'event_failed' }, 502);
+    if (!inserted.ok) {
+      logFailure('public report event insert failed', inserted.status);
+      return json({ error: 'event_failed' }, 502);
+    }
     return json({ ok: true });
-  } catch {
+  } catch (err) {
+    logFailure('public report event failed', err);
     return json({ error: 'event_failed' }, 502);
   }
 }
@@ -396,8 +421,10 @@ export async function handlePublicAssessmentSubmit(request: Request, env: Public
       ? String((lastError as { message: unknown }).message)
       : 'submit_failed';
     const status = /not found/i.test(message) ? 404 : /expired|inactive|completed/i.test(message) ? 409 : /match invite|invalid|required/i.test(message) ? 400 : 502;
+    if (status === 502) logFailure('public assessment submit failed', lastError);
     return json({ error: status === 502 ? 'submit_failed' : message }, status);
-  } catch {
+  } catch (err) {
+    logFailure('public assessment submit failed', err);
     return json({ error: 'submit_failed' }, 502);
   }
 }
