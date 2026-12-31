@@ -191,3 +191,69 @@ test('router ignores unrelated API paths', async () => {
   const res = await routePublicAssessment(new Request('https://app/api/personas/generate'), env, { fetch: harness().fetchImpl });
   assert.equal(res, null);
 });
+
+test('missing invite returns 404 when PostgREST returns an empty list', async () => {
+  const h = harness({ invite: [] });
+  const res = await handlePublicInviteLookup(
+    new Request('https://app/api/public/invites/doesnotexist12'),
+    env,
+    'doesnotexist12',
+    { fetch: h.fetchImpl },
+  );
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { error: 'not_found' });
+});
+
+test('Workers fetch is not called as a method of the deps object', async () => {
+  const h = harness({ invite: [] });
+  const deps = {
+    fetch: function (this: unknown, input: string | URL | Request, init?: RequestInit) {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError('Illegal invocation: function called with incorrect `this` reference.');
+      }
+      return h.fetchImpl(input, init);
+    } as typeof fetch,
+  };
+  const missing = await routePublicAssessment(
+    new Request('https://app/api/public/invites/doesnotexist12'),
+    env,
+    deps,
+  );
+  assert.equal(missing?.status, 404);
+
+  const found = await routePublicAssessment(
+    new Request(`https://app/api/public/invites/${invite.invite_code}`),
+    env,
+    {
+      fetch: function (this: unknown, input: string | URL | Request, init?: RequestInit) {
+        if (this !== undefined && this !== globalThis) {
+          throw new TypeError('Illegal invocation: function called with incorrect `this` reference.');
+        }
+        return harness().fetchImpl(input, init);
+      } as typeof fetch,
+    },
+  );
+  assert.equal(found?.status, 200);
+  const body = await found!.json() as { invite: { status: string } };
+  assert.equal(body.invite.status, 'Started');
+});
+
+test('lookup failures are logged and the client still sees only lookup_failed', async () => {
+  const errors: unknown[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args); };
+  try {
+    const res = await handlePublicInviteLookup(
+      new Request('https://app/api/public/invites/abcd1234efgh5678'),
+      env,
+      'abcd1234efgh5678',
+      { fetch: (async () => { throw new TypeError('Illegal invocation'); }) as typeof fetch },
+    );
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: 'lookup_failed' });
+    assert.equal(errors.length, 1);
+    assert.match(String(errors[0]), /public invite lookup failed/);
+  } finally {
+    console.error = original;
+  }
+});
