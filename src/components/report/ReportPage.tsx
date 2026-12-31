@@ -112,8 +112,8 @@ function ScoreBar({ label, score }: { label: string; score: number }) {
   return (
     <div className="space-y-1">
       <div className="flex justify-between text-xs">
-        <span className="text-charcoal-2">{label}</span>
-        <span className="font-semibold text-charcoal">{score}/100</span>
+        <span className="text-surface">{label}</span>
+        <span className="font-semibold text-surface">{score}/100</span>
       </div>
       <div className="h-2 bg-surface-3 rounded-full overflow-hidden">
         <div className="h-full rounded-full bg-accent transition-colors" style={{ width: `${width}%` }} />
@@ -317,7 +317,7 @@ export function ReportPage() {
           <div className="max-w-3xl mx-auto px-6 py-12">
             <p className="mb-4 text-xs font-semibold uppercase tracking-[0.18em] text-accent">Find My Vertical Free Report</p>
             <h1 className="font-display text-4xl font-bold mb-3 text-charcoal">{d.archetype}</h1>
-            <p className="max-w-xl text-base leading-7 text-charcoal-2">{d.free_report_summary || d.archetype_description}</p>
+            <p className="max-w-xl text-base leading-7 text-charcoal">{d.free_report_summary || d.archetype_description}</p>
             <div className="mt-4"><ConfidenceBadge confidence={d.result_confidence ?? 'Moderate'} /></div>
           </div>
         </div>
@@ -367,7 +367,7 @@ export function ReportPage() {
           <div className="flex items-start justify-between flex-wrap gap-4">
             <div>
               <h1 className="font-display text-4xl font-bold mb-3 text-charcoal">{d.archetype}</h1>
-              <p className="max-w-lg text-lg leading-8 text-charcoal-2">{d.archetype_description}</p>
+              <p className="max-w-lg text-lg leading-8 text-charcoal">{d.archetype_description}</p>
             </div>
             <ConfidenceBadge confidence={d.result_confidence ?? 'Moderate'} />
           </div>

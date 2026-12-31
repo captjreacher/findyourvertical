@@ -17,6 +17,15 @@ import type {
   CreatorAssessmentRuntimeTemplate,
 } from '@/types/creator';
 import { multiChoiceAnswerIsValid, optionRequiresText, readMultiChoiceAnswer } from '@/lib/multi-choice-answer';
+import {
+  isAssessmentQuestionVisible,
+  nextWizardStep,
+  previousWizardStep,
+  questionForWizardStep,
+  stepForVisibleQuestionId,
+  visibleAssessmentQuestions,
+  wizardStepLabels,
+} from '@/lib/assessment-wizard-steps';
 
 const INITIAL: AssessmentResponses = {
   strengths: '',
@@ -384,66 +393,6 @@ function optionIsActive(option: AssessmentQuestionOption): boolean {
 
 function activeOptions(question: CreatorAssessmentQuestion): AssessmentQuestionOption[] {
   return question.options.filter(optionIsActive);
-}
-
-function normalizedConditionValue(value: unknown): string {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '');
-}
-
-function normalizedConditionTargets(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(normalizedConditionValue).filter(Boolean);
-  return String(value ?? '')
-    .split(/[,\n|]+/)
-    .map(normalizedConditionValue)
-    .filter(Boolean);
-}
-
-function selectedLabels(question: CreatorAssessmentQuestion, selectedValue: unknown): string[] {
-  const selected = question.question_type === 'multi_choice'
-    ? readMultiChoiceAnswer(selectedValue).selectedOptionIds
-    : Array.isArray(selectedValue) ? selectedValue : [selectedValue];
-
-  return selected.flatMap(value => {
-    const valueText = String(value ?? '');
-    const option = activeOptions(question).find(item => optionValue(item) === valueText || optionLabel(item) === valueText);
-    return option ? [valueText, optionLabel(option), optionValue(option)] : [valueText];
-  });
-}
-
-function conditionMatches(question: CreatorAssessmentQuestion, parent: CreatorAssessmentQuestion, data: AssessmentResponses): boolean {
-  if (!question.parent_question_key || !question.show_when_value) return true;
-
-  const parentValue = data[parent.response_key];
-  const target = normalizedConditionValue(question.show_when_value);
-  const targets = normalizedConditionTargets(question.show_when_value);
-  const candidates = selectedLabels(parent, parentValue).map(normalizedConditionValue);
-
-  if (question.show_when_operator === 'includes') {
-    return candidates.some(candidate => candidate.includes(target) || target.includes(candidate));
-  }
-
-  if (question.show_when_operator === 'includes_any') {
-    return candidates.some(candidate => targets.some(item => candidate.includes(item) || item.includes(candidate)));
-  }
-
-  if (question.show_when_operator === 'not_equals') {
-    return candidates.every(candidate => !targets.includes(candidate));
-  }
-
-  return candidates.some(candidate => candidate === target);
-}
-
-function isVisible(
-  question: CreatorAssessmentQuestion,
-  data: AssessmentResponses,
-  questions: CreatorAssessmentQuestion[]
-): boolean {
-  if (!question.parent_question_key) return true;
-  const parent = questions.find(item => item.question_key === question.parent_question_key);
-  if (!parent) return false;
-  return conditionMatches(question, parent, data);
 }
 
 function defaultValue(question: CreatorAssessmentQuestion): unknown {
@@ -814,9 +763,13 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
     () => sections.flatMap(section => section.questions),
     [sections]
   );
-  const steps = ['Details', ...templateQuestions.map(question => question.question_text), 'Submit'];
+  const visibleQuestions = useMemo(
+    () => visibleAssessmentQuestions(templateQuestions, data),
+    [templateQuestions, data],
+  );
+  const steps = wizardStepLabels(visibleQuestions);
   const isDetailsStep = step === 0;
-  const activeQuestion = templateQuestions[step - 1] ?? null;
+  const activeQuestion = questionForWizardStep(visibleQuestions, step);
   const activeSection = activeQuestion
     ? sections.find(section => section.questions.some(question => question.id === activeQuestion.id)) ?? null
     : null;
@@ -880,14 +833,13 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
 
   const stepForQuestionId = (questionId: string | null | undefined): number | null => {
     if (!questionId) return null;
-    const index = templateQuestions.findIndex(question => question.id === questionId && isVisible(question, data, templateQuestions));
-    return index >= 0 ? index + 1 : null;
+    return stepForVisibleQuestionId(visibleQuestions, questionId);
   };
 
   const stepForSectionId = (sectionId: string | null | undefined): number | null => {
     if (!sectionId) return null;
     const section = sections.find(item => item.id === sectionId);
-    const firstVisibleQuestion = section?.questions.find(question => isVisible(question, data, templateQuestions));
+    const firstVisibleQuestion = section?.questions.find(question => isAssessmentQuestionVisible(question, data, templateQuestions));
     return stepForQuestionId(firstVisibleQuestion?.id);
   };
 
@@ -899,7 +851,7 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
     }
 
     if (!activeQuestion) {
-      setStep(current => Math.min(current + 1, steps.length - 1));
+      setStep(current => nextWizardStep(current, steps.length));
       return;
     }
 
@@ -915,7 +867,7 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
         ? stepForSectionId(rule.target_section_item_id)
         : null;
 
-    setStep(targetStep ?? Math.min(step + 1, steps.length - 1));
+    setStep(targetStep ?? nextWizardStep(step, steps.length));
   };
 
   const canNext = (): boolean => {
@@ -934,7 +886,7 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
       return canNextDetails();
     }
 
-    if (!activeQuestion || !isVisible(activeQuestion, data, templateQuestions)) return true;
+    if (!activeQuestion || !isAssessmentQuestionVisible(activeQuestion, data, templateQuestions)) return true;
     if (!activeQuestion.config.required) return true;
     const value = data[activeQuestion.response_key];
     if (activeQuestion.question_type === 'multi_choice') return multiChoiceAnswerIsValid(value, activeQuestion.options, true);
@@ -952,16 +904,13 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
   );
 
   useEffect(() => {
-    if (isDetailsStep || isSubmitStep || !activeQuestion) return;
-    if (isVisible(activeQuestion, data, templateQuestions)) return;
-    setStep(current => Math.min(current + 1, steps.length - 1));
-  }, [activeQuestion, data, isDetailsStep, isSubmitStep, steps.length, templateQuestions]);
+    setStep(current => Math.min(current, Math.max(0, steps.length - 1)));
+  }, [steps.length]);
 
   const handleSubmit = async () => {
     setSubmitting(true);
     setError('');
     try {
-      const visibleQuestions = templateQuestions.filter(question => isVisible(question, data, templateQuestions));
       const visibleResponseKeys = new Set(visibleQuestions.map(question => question.response_key));
       const firstName = textValue(data.first_name);
       const lastName = textValue(data.last_name);
@@ -1151,7 +1100,7 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
   );
 
   const renderQuestion = (question: CreatorAssessmentQuestion) => {
-    if (!isVisible(question, data, templateQuestions)) return null;
+    if (!isAssessmentQuestionVisible(question, data, templateQuestions)) return null;
 
     const value = data[question.response_key];
     return (
@@ -1438,7 +1387,7 @@ export function AssessmentWizard({ templateSlug }: { templateSlug?: string }) {
         <div className="mx-auto mt-10 flex max-w-lg gap-3">
           {step > 0 && (
             <button
-              onClick={() => setStep(s => s - 1)}
+              onClick={() => setStep(previousWizardStep)}
               className="px-6 py-2.5 rounded-lg border border-white/10 text-charcoal-2 hover:text-charcoal hover:border-white/20 transition-colors text-sm font-medium"
             >
               Back
