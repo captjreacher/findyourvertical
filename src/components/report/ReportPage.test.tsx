@@ -27,6 +27,14 @@ for (const tier of ['free', 'premium']) test(`${tier} historical report offers s
   const cta = await screen.findByRole('link', { name: 'Build My Personal Vertical Plan' });
   expect(cta).toHaveAttribute('href', '/#/my/plan?report=original');
   expect(screen.getByText('What your answers suggest')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'What your answers suggest' })).toHaveClass('text-surface');
+  if (tier === 'free') {
+    expect(screen.getByRole('heading', { name: 'Creator DNA Snapshot' })).toHaveClass('text-surface');
+  } else {
+    expect(screen.getByRole('heading', { name: 'About Your Results' })).toHaveClass('text-surface');
+    expect(screen.getByRole('heading', { name: 'Risks' })).toHaveClass('text-surface');
+    expect(screen.getByRole('heading', { name: 'Fitness' })).toHaveClass('text-surface');
+  }
   expect(document.body.textContent).not.toMatch(/book.*call|representation|personal coaching|management support|Coaching Suitability/i);
   expect(screen.getByText('Coming Soon')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /Funk My Fans/ })).toBeNull();

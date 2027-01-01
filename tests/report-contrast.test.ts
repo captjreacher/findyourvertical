@@ -33,3 +33,19 @@ test('report header summary and score text meet WCAG AA on their backgrounds', (
   assert.ok(contrast('#6b6868', '#151515') < 4.5, 'previous header summary colour failed AA');
   assert.ok(contrast('#f5f2ef', '#f5f2ef') < 3, 'previous score number colour failed on the light card');
 });
+
+test('report card headings use a dark token that meets WCAG AA on the light card', () => {
+  const report = readFileSync(new URL('../src/components/report/ReportPage.tsx', import.meta.url), 'utf8');
+  assert.match(report, /const REPORT_HEADING_CLASS = 'font-display font-semibold text-surface'/);
+  assert.match(report, /Creator DNA Snapshot/);
+  assert.match(report, /font-display mb-4 text-2xl font-bold text-surface">About Your Results/);
+  assert.match(report, /font-semibold text-surface mb-3 text-sm uppercase tracking-wide">Risks/);
+  assert.match(report, /font-semibold text-surface">\{v\.name\}/);
+  assert.doesNotMatch(report, /REPORT_HEADING_CLASS = '[^']*text-charcoal'/);
+  assert.doesNotMatch(report, /font-semibold text-charcoal mb-3 text-sm uppercase tracking-wide">Risks/);
+  assert.doesNotMatch(report, /font-semibold text-charcoal">\{v\.name\}/);
+
+  assert.ok(contrast('#151515', '#f5f2ef') >= 4.5, 'heading on the light report card');
+  assert.ok(contrast('#f5f2ef', '#f5f2ef') < 4.5, 'previous heading colour failed on the light card');
+  assert.ok(contrast('#6b6868', '#f5f2ef') >= 4.5, 'small card copy already meets AA');
+});
