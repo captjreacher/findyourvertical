@@ -9,7 +9,7 @@ type ReportAction = 'print_save' | 'share';
 
 const REPORT_CARD_CLASS = 'fyv-report-card rounded-xl p-5';
 const REPORT_TEXT_CLASS = 'text-sm leading-6 text-charcoal-2';
-const REPORT_HEADING_CLASS = 'font-display font-semibold text-charcoal';
+const REPORT_HEADING_CLASS = 'font-display font-semibold text-surface';
 const REPORT_OUTLINE_BUTTON_CLASS = 'rounded-lg border border-white/10 bg-surface-3/70 px-4 py-2 text-sm font-medium text-charcoal transition-colors hover:border-accent hover:bg-accent/10 hover:text-charcoal';
 
 type PublicScoreKey = 'creator_dna' | 'brand_clarity' | 'monetisation' | 'consistency';
@@ -220,7 +220,7 @@ export function ReportPage() {
   if (loadError || !report) {
     return (
       <div className="fyv-report-shell min-h-screen flex flex-col items-center justify-center p-4 text-charcoal">
-        <h1 className="font-display text-2xl font-bold mb-4 text-charcoal">Report Not Found</h1>
+        <h1 className="font-display text-2xl font-bold mb-4 text-surface">Report Not Found</h1>
         <p className="max-w-md text-center text-sm leading-6 text-charcoal-2">
           {loadError || 'This report link may have expired or been moved. Sign in to My Report to reopen your saved result.'}
         </p>
@@ -298,7 +298,7 @@ export function ReportPage() {
   if (isAgencyReport) {
     return (
       <div className="fyv-report-shell min-h-screen flex flex-col items-center justify-center p-4 text-charcoal">
-        <h1 className="font-display text-2xl font-bold mb-4 text-charcoal">Internal Report</h1>
+        <h1 className="font-display text-2xl font-bold mb-4 text-surface">Internal Report</h1>
         <p className="max-w-md text-center text-sm leading-6 text-charcoal-2">
           This agency report is available only inside the Find My Vertical cockpit.
         </p>
@@ -376,7 +376,7 @@ export function ReportPage() {
 
       <div className="max-w-4xl mx-auto px-6 py-10 space-y-10">
         <section>
-          <h2 className="font-display mb-4 text-2xl font-bold text-charcoal">About Your Results</h2>
+          <h2 className="font-display mb-4 text-2xl font-bold text-surface">About Your Results</h2>
           <div className={`${REPORT_CARD_CLASS} space-y-6`}>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <SummaryList title="Strengths" items={guidance.executiveSummary.strengths} />
@@ -444,7 +444,7 @@ export function ReportPage() {
             <ul className="space-y-2">{d.archetype_strengths.map(s => <li key={s} className={`${REPORT_TEXT_CLASS} flex gap-2`}><span className="text-accent">+</span>{s}</li>)}</ul>
           </div>
           <div className={REPORT_CARD_CLASS}>
-            <h3 className="font-semibold text-charcoal mb-3 text-sm uppercase tracking-wide">Risks</h3>
+            <h3 className="font-semibold text-surface mb-3 text-sm uppercase tracking-wide">Risks</h3>
             <ul className="space-y-2">{d.archetype_risks.map(s => <li key={s} className={`${REPORT_TEXT_CLASS} flex gap-2`}><span className="text-accent">!</span>{s}</li>)}</ul>
           </div>
           <div className={REPORT_CARD_CLASS}>
@@ -474,7 +474,7 @@ export function ReportPage() {
               <div key={v.name} className={`${REPORT_CARD_CLASS} flex gap-4`}>
                 <span className="font-display text-3xl text-accent shrink-0">0{i + 1}</span>
                 <div>
-                  <h3 className="font-semibold text-charcoal">{v.name}</h3>
+                  <h3 className="font-semibold text-surface">{v.name}</h3>
                   <p className="text-sm text-charcoal-2 mt-1">{v.rationale}</p>
                 </div>
               </div>
